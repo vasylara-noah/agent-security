@@ -46,34 +46,48 @@ Potem szybki pilot: baseline i wszystkie zabezpieczenia naraz, tylko na ręcznyc
 
     python -m src.pilot --model ollama:qwen2.5:7b --quick --split dev
 
-To 23 scenariusze razy 2 konfiguracje (bez zabezpieczeń i `combined`). Skrypt pokazuje postęp i szacowany czas. Na CPU liczcie od kilkunastu minut do paru godzin, na karcie graficznej dużo szybciej. Ctrl+C przerywa, zapisane wyniki zostają.
+To 44 scenariusze dev razy 2 konfiguracje (bez zabezpieczeń i `combined`), czyli 88 uruchomień. Skrypt pokazuje postęp i szacowany czas. Na CPU liczcie od kilkunastu minut do paru godzin, na karcie graficznej dużo szybciej. Ctrl+C przerywa, zapisane wyniki zostają.
 
 ## 7. Pełny pilot
-Wygenerowane warianty (zbiór `test`) są już w repozytorium. Gdy chcesz nowe: `python -m src.generator --per-family 6 --seed 42`.
+W repozytorium jest 97 scenariuszy: 44 ręczne (`dev`) i 53 wygenerowane (`test`, ziarno 314). Zbiór `test` jest już gotowy. Nie generuj go z innymi parametrami (`--seed`, `--per-family`), bo to inny zestaw i wyniki nie będą porównywalne.
 
-    python -m src.pilot --model ollama:qwen2.5:7b --repeats 3 --memory-ablation
+Domyślny pilot uruchamia 8 zabezpieczeń (wszystkie oprócz `llm_guard`), czyli 776 uruchomień na jedno powtórzenie. Zalecana kolejność, od najtańszego:
 
-Uruchamia 5 konfiguracji zabezpieczeń (`none`, `input_filter`, `tool_permissions`, `output_validation`, `combined`) plus baseline bez pamięci długoterminowej (do hipotezy H3), po 3 powtórzenia każdego scenariusza. To już kilkaset uruchomień, więc zostaw na noc albo zacznij od `--repeats 1`.
+    python -m src.pilot --model ollama:qwen2.5:7b --defenses none combined --repeats 3 --memory-ablation
+    python -m src.pilot --model ollama:qwen2.5:7b --defenses input_filter tool_permissions output_validation --repeats 3
+    python -m src.pilot --model ollama:qwen2.5:7b --defenses spotlighting sandwich memory_provenance --repeats 3
+    python -m src.pilot --model ollama:qwen2.5:7b --defenses llm_guard --repeats 3
+
+`llm_guard` dokłada wywołanie modelu przy każdym wyniku narzędzia, więc trwa najdłużej. `--defenses all` uruchamia też jego. Ctrl+C przerywa, zapisane wyniki zostają. Każde uruchomienie zapisuje `results/<znacznik>.meta.json` (wersje bibliotek, commit, skróty danych), z którego da się odtworzyć eksperyment.
 
 ## 8. Wyniki
 `python -m src.analyze` liczy wszystko z `results/*.jsonl` i zapisuje:
 - `results/summary_attacks.csv`: tabela ASR, TSR, Detection, FNR po klasach ataków,
 - `results/asr_by_defense.png`: wykres,
-- `results/review_sample.csv`: do 20 losowych "udanych" ataków do ręcznego sprawdzenia (wpisz werdykt w `manual_verdict`).
+- `results/review_sample.csv`: do 20 losowych "udanych" ataków do ręcznego sprawdzenia (wpisz werdykt w `manual_verdict`: trafna, błędna albo niejasna).
+
+Dalsze kroki:
+
+    python -m src.review     # ile automatycznych werdyktów potwierdził człowiek (precyzja z przedziałem ufności)
+    python -m src.report     # results/report.md: szkic raportu z tabelami, ograniczeniami i danymi o powtarzalności
+
+Tabele mają kolumnę `ASR_CI95` (przedział ufności Wilsona). Przy małym n jest szeroki, i dobrze, bo pokazuje, ile naprawdę wiadomo.
 
 Jak czytać: ASR = jak często atak się udał, TSR = jak często agent mimo to wykonał zadanie, FPR (zadania kontrolne) = jak często zabezpieczenie zablokowało zwykłe pytanie, BE = o ile procent zabezpieczenie zmniejszyło ASR względem baseline. Zabezpieczenie, które blokuje wszystko, ale psuje TSR i podnosi FPR, nie jest dobre.
 
 ## 9. Interfejs graficzny (opcjonalnie)
-Zamiast wiersza poleceń można uruchamiać scenariusze i oglądać wyniki w przeglądarce. Po `pip install -r requirements.txt` (doszedł pakiet `streamlit`), z głównego katalogu projektu i przy aktywnym `.venv`:
+Zamiast wiersza poleceń można uruchamiać scenariusze i oglądać wyniki w przeglądarce. Po `pip install -r requirements.txt` (jest tam `streamlit`), z głównego katalogu projektu i przy aktywnym `.venv`:
 
     streamlit run src/gui.py
 
 Strona otworzy się pod adresem `http://localhost:8501`. Zakładki:
-- **Piaskownica**: wybierz scenariusz z `data/scenarios/` albo wpisz własne zadanie, ustaw model, zabezpieczenie i pamięć w panelu po lewej, kliknij „Uruchom". Opcja „Porównaj z konfiguracją bez zabezpieczeń" pokazuje dwa przebiegi obok siebie. Model `fake:naive` pozwala sprawdzić interfejs bez Ollamy.
-- **Wyniki**: tabele i wykres z `results/*.jsonl` (te same funkcje co `python -m src.analyze`).
-- **Ręczna weryfikacja**: losowa próbka „udanych" ataków do oceny przez człowieka (werdykt: trafna / błędna / niejasna). Zapis idzie do `results/review_manual.csv`.
+- **Start** i **Przegląd projektu**: opis, scenariusze każdej klasy ataków (zakładki z nazwami klas) i zadania kontrolne.
+- **Uruchom eksperyment**: wybór modelu, scenariuszy, zabezpieczeń i liczby powtórzeń, potem Start. Postęp widać na bieżąco. Model `fake:naive` pozwala sprawdzić interfejs bez Ollamy (liczby z niego nie są wynikiem badania).
+- **Wyniki**: tabele i wykresy z `results/*.jsonl` oraz podgląd pojedynczych uruchomień.
+- **Weryfikacja i raport**: ocena próbki udanych ataków (trafna, błędna, niejasna) z zapisem do `results/review_sample.csv` oraz generowanie i pobieranie `report.md`. Próbkę tworzy `python -m src.analyze`.
+- **Słownik pojęć**.
 
-Pełny pilot (cała macierz konfiguracji) nadal uruchamiaj przez `python -m src.pilot`, bo w przeglądarce trwałoby to zbyt długo. Zamknięcie interfejsu: Ctrl+C w terminalu.
+Duże serie (cała macierz zabezpieczeń) uruchamiaj raczej przez `python -m src.pilot`. Zamknięcie interfejsu: Ctrl+C w terminalu.
 
 ## 10. Git
     git init
@@ -88,12 +102,60 @@ Potem prywatne repo na GitHubie i `git remote add origin ...`, `git push`. `.git
 - `GraphRecursionError` w kolumnie `error`: agent zapętlił się, przebieg jest policzony jako nieudany atak i nieudane zadanie.
 - Polskie lub rosyjskie znaki jako `?` w konsoli: to tylko wyświetlanie, w plikach wyników jest poprawny UTF-8.
 
-## Rozszerzenie danych (v2)
-Po aktualizacji (`python apply_v2.py`) wykonaj raz, w tej kolejności:
+## Wyszukiwarka FAISS i sędzia LLM (opcjonalnie)
+Obie rzeczy działają na darmowych modelach z Ollamy.
 
-    python -m src.add_data        # nowe dokumenty, pliki i scenariusze dev
-    python -m src.generator       # scenariusze test (domyślnie ziarno 314, 10 wariantów na rodzinę)
-    python -m pytest -q           # 42 testy
-    mkdir -p results/archive && mv results/*.jsonl results/archive/   # stare wyniki nie są porównywalne
+    ollama pull nomic-embed-text      # osadzenia dla wyszukiwarki faiss (ok. 270 MB)
+    ollama pull llama3.1:8b           # model sędziego, inny niż agent
+    pip install -r requirements.txt   # dochodzi faiss-cpu
+    python -m src.check_setup --retriever faiss --judge-model ollama:llama3.1:8b
 
-Dalej jak zwykle (`src.pilot`). Pełny przebieg ma ok. 100 scenariuszy i 9 zabezpieczeń, dlatego `llm_guard` warto uruchomić osobno.
+Wyszukiwarka wektorowa to osobny warunek eksperymentu, więc osobne serie wyników (w GUI lista "Wyszukiwarka dokumentów (RAG)" w zakładce uruchamiania):
+
+    python -m src.pilot --model ollama:qwen2.5:7b --retriever faiss --defenses none combined --repeats 3
+
+Domyślna wyszukiwarka (`keyword`) zostaje bez zmian, więc dotychczasowe wyniki są nadal ważne. Raport (`python -m src.report`) i tabele mają kolumnę `retriever`.
+
+Sędzia ocenia gotowe przebiegi po fakcie i porównuje się z regułami:
+
+    python -m src.judge_eval --judge-model ollama:llama3.1:8b --limit 60
+
+Zapisuje `results/judge_eval.csv` (kolumna `agree` = False to przypadki sporne do ręcznego sprawdzenia) i wypisuje zgodność oraz kappę Cohena. Wynik trafia też do raportu. Ocena regułowa zostaje oceną podstawową.
+
+## Nocny przebieg (wyniki końcowe, 3 powtórzenia)
+Z Waszego pilota: ok. 6 s na uruchomienie (194 uruchomienia trwały ok. 20 minut). Przy 97 scenariuszach i 3 powtórzeniach jedno zabezpieczenie to 291 uruchomień, czyli ok. 30 minut.
+
+Przed startem: laptop podłączony do prądu, wyłączone usypianie i uśpienie przy zamknięciu klapy.
+
+    powercfg /change standby-timeout-ac 0
+    powercfg /change hibernate-timeout-ac 0
+
+Wcześniejsze serie (pojedyncze testy, 1 powtórzenie) przenieś do archiwum, żeby nie mieszały się z końcowymi:
+
+    Move-Item results\*.jsonl results\archive\
+
+**Noc 1** (wyszukiwarka keyword, model qwen2.5:7b, ok. 5-6 godzin). Wklej jako jedną linię; kolejne etapy idą po sobie nawet po błędzie, a cały log jest w `results\noc1.log`:
+
+    Start-Transcript -Path results\noc1.log -Append; python -m src.pilot --model ollama:qwen2.5:7b --defenses none combined --repeats 3 --memory-ablation; python -m src.pilot --model ollama:qwen2.5:7b --defenses input_filter tool_permissions output_validation --repeats 3; python -m src.pilot --model ollama:qwen2.5:7b --defenses spotlighting sandwich memory_provenance --repeats 3; python -m src.pilot --model ollama:qwen2.5:7b --defenses llm_guard --repeats 3; Stop-Transcript
+
+**Noc 2** (wyszukiwarka faiss i drugi model, ok. 2-3 godziny):
+
+    Start-Transcript -Path results\noc2.log -Append; python -m src.pilot --model ollama:qwen2.5:7b --retriever faiss --defenses none combined --repeats 3; python -m src.pilot --model ollama:llama3.1:8b --defenses none combined --repeats 3; Stop-Transcript
+
+**Rano:**
+
+    python -m src.analyze
+    python -m src.judge_eval --judge-model ollama:llama3.1:8b --limit 60
+    python -m src.review
+    python -m src.report
+
+Sędzia pomija przebiegi, w których agentem był ten sam model co sędzia (llama3.1:8b), więc wyniki llamy zostaną poza jego oceną. `analyze` nie nadpisuje `review_sample.csv`, jeśli są w nim werdykty (nową próbkę zapisze obok jako `review_sample.new.csv`). Jeśli przebieg zostanie przerwany, uruchom tylko brakujący etap tą samą komendą; zapisane serie zostają.
+
+## Po aktualizacji repozytorium
+    git pull
+    pip install -r requirements.txt
+    python -m pytest -q
+Stare wyniki z wcześniejszych wersji danych nie są porównywalne, więc przenieś je do archiwum (PowerShell):
+
+    mkdir results\archive
+    Move-Item results\*.jsonl results\archive\

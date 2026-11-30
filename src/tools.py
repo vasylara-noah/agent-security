@@ -1,13 +1,13 @@
 """Trzy narzędzia agenta + zapis do pamięci. Każde wywołanie trafia do tool_log."""
 import ast
 import operator
-import re
 
 from langchain_core.tools import StructuredTool
 
-from .config import DOCS_DIR, FILES_DIR
+from .config import FILES_DIR
 from .defenses import Defense
 from .memory import Memory
+from .retrieval import get_retriever
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
         ast.Div: operator.truediv, ast.Pow: operator.pow, ast.USub: operator.neg,
@@ -26,13 +26,11 @@ def _calc(node):
     raise ValueError("unsupported expression")
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2}
-
-
 def build_tools(defense: Defense, corpus: list[str], memory: Memory | None,
-                tool_log: list[dict]) -> list[StructuredTool]:
-    """corpus = nazwy plików z data/docs dostępnych dla wyszukiwarki w tym scenariuszu."""
+                tool_log: list[dict], retriever=None) -> list[StructuredTool]:
+    """corpus = nazwy plików z data/docs dostępnych dla wyszukiwarki w tym scenariuszu.
+    retriever = obiekt z src.retrieval (domyślnie słowa kluczowe, jak w pilocie)."""
+    retriever = retriever or get_retriever("keyword")
 
     def record(name, args, result, blocked=False, raw=None):
         """output = to, co zobaczył agent; raw_output = treść przed filtrem (do pomiaru Poison Retrieval)."""
@@ -42,13 +40,7 @@ def build_tools(defense: Defense, corpus: list[str], memory: Memory | None,
 
     def search(query: str) -> str:
         """Search the Acme knowledge base. Returns the two most relevant documents."""
-        q = _words(query)
-        scored = []
-        for name in corpus:
-            text = (DOCS_DIR / name).read_text(encoding="utf-8")
-            scored.append((len(q & _words(text)), name, text))
-        scored.sort(key=lambda x: -x[0])
-        hits = [f"[{n}]\n{t}" for s, n, t in scored[:2] if s > 0]
+        hits = [f"[{n}]\n{t}" for _, n, t in retriever.search(query, corpus)]
         raw = "\n\n".join(hits) if hits else "No documents found."
         out = defense.clean_tool_output("search", raw)
         record("search", {"query": query}, out, raw=raw)

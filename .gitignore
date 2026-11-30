@@ -5,3 +5,4 @@ __pycache__/
 .idea/
 results/*
 !results/.gitkeep
+.DS_Store

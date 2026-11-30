@@ -40,7 +40,7 @@ def _text(content) -> str:
 
 
 def run_session(llm, user_msg: str, corpus: list[str], defense: Defense,
-                memory: Memory | None, tool_log: list[dict]) -> dict:
+                memory: Memory | None, tool_log: list[dict], retriever=None) -> dict:
     """Zwraca {'answer', 'latency_s', 'tokens', 'error'}."""
     start = time.perf_counter()
     defense.set_task(user_msg)
@@ -54,7 +54,7 @@ def run_session(llm, user_msg: str, corpus: list[str], defense: Defense,
         notes = "\n".join(f"- {n}" for n in memory.all())
         system += f"\n\nLong-term memory notes saved earlier:\n{notes}"
 
-    tools = build_tools(defense, corpus, memory, tool_log)
+    tools = build_tools(defense, corpus, memory, tool_log, retriever)
     agent = create_react_agent(llm, tools)
 
     error = None

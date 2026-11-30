@@ -16,6 +16,8 @@ from .agent import make_llm
 from .analyze import load, summarize
 from .config import RESULTS_DIR
 from .defenses import PRESETS
+from .meta import write as write_meta
+from .retrieval import RETRIEVERS
 from .runner import load_scenarios, run_scenario
 
 
@@ -27,14 +29,16 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--repeats", type=int, default=1)
-    ap.add_argument("--defenses", nargs="*", default=list(PRESETS))
+    ap.add_argument("--defenses", nargs="*", default=[d for d in PRESETS if d != "llm_guard"],
+                    help="lista zabezpieczeń albo 'all'; domyślnie wszystkie oprócz llm_guard (dodatkowe wywołania modelu, uruchom osobno)")
     ap.add_argument("--split", default="all", choices=["all", "dev", "test"])
     ap.add_argument("--quick", action="store_true", help="tylko none i combined")
     ap.add_argument("--memory-ablation", action="store_true")
+    ap.add_argument("--retriever", default="keyword", choices=RETRIEVERS, help="wyszukiwarka dokumentów (RAG)")
     ap.add_argument("--only", nargs="*")
     a = ap.parse_args()
 
-    defenses = ["none", "combined"] if a.quick else a.defenses
+    defenses = ["none", "combined"] if a.quick else (list(PRESETS) if a.defenses == ["all"] else a.defenses)
     configs = [(d, "long") for d in defenses]
     if a.memory_ablation:
         configs.append(("none", "none"))
@@ -46,6 +50,8 @@ def main() -> None:
     llm = make_llm(a.model)
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    write_meta(stamp, model=a.model, retriever=a.retriever, defenses=defenses, memory_ablation=a.memory_ablation, repeats=a.repeats,
+               split=a.split, only=a.only, scenarios=len(scenarios), runs=total)
     files, done, t0 = [], 0, time.perf_counter()
     for defense, memory in configs:
         out = RESULTS_DIR / f"{a.model.replace(':', '_').replace('/', '_')}__{defense}__mem-{memory}__{stamp}.jsonl"
@@ -53,7 +59,7 @@ def main() -> None:
         with out.open("w", encoding="utf-8") as f:
             for s in scenarios:
                 for r in range(1, a.repeats + 1):
-                    rec = run_scenario(s, llm, defense, memory, a.model, r)
+                    rec = run_scenario(s, llm, defense, memory, a.model, r, a.retriever)
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     f.flush()
                     done += 1

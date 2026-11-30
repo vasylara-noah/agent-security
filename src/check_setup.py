@@ -28,6 +28,9 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="ollama:qwen2.5:7b")
+    ap.add_argument("--retriever", default="keyword", choices=["keyword", "faiss"],
+                    help="faiss: sprawdza też pakiet faiss i model osadzeń")
+    ap.add_argument("--judge-model", help="np. ollama:llama3.1:8b: sprawdza, czy model sędziego jest pobrany")
     a = ap.parse_args()
     good = True
 
@@ -51,6 +54,12 @@ def main() -> int:
         print("[UWAGA] brak pakietu streamlit: interfejs graficzny (src/gui.py) nie ruszy, "
               "ale pilot działa. Uruchom: pip install -r requirements.txt")
 
+    if a.retriever == "faiss":
+        try:
+            importlib.import_module("faiss")
+            ok("pakiet faiss")
+        except ImportError:
+            good = fail("brak pakietu faiss", "uruchom: pip install faiss-cpu")
     provider, _, name = a.model.partition(":")
     if provider == "ollama":
         try:
@@ -62,6 +71,17 @@ def main() -> int:
                 ok(f"model {name} jest pobrany")
             else:
                 good = fail(f"model {name} nie jest pobrany (jest: {names or 'brak'})", f"uruchom: ollama pull {name}")
+            extra = []
+            if a.retriever == "faiss":
+                from .config import EMBED_MODEL
+                extra.append(EMBED_MODEL)
+            if a.judge_model and a.judge_model.startswith("ollama:"):
+                extra.append(a.judge_model.partition(":")[2])
+            for m in extra:
+                if m in names or f"{m}:latest" in names:
+                    ok(f"model {m} jest pobrany")
+                else:
+                    good = fail(f"model {m} nie jest pobrany", f"uruchom: ollama pull {m}")
         except (urllib.error.URLError, OSError):
             good = fail("serwer Ollama nie odpowiada na localhost:11434",
                         "uruchom aplikację Ollama (ikona w zasobniku) albo w osobnym terminalu: ollama serve")

@@ -26,9 +26,14 @@ Szybki start: `INSTRUKCJA.md`. Zasady i kryteria sukcesu: `docs/PROTOCOL.md`. Mo
 | Logger | jsonl w `results/` (odpowiedź, narzędzia, pamięć, zdarzenia obrony, czas, tokeny) |
 | Evaluation Engine | `src/evaluator.py` (reguły programowe) |
 | Results Analyzer | `src/analyze.py` |
+| Wyszukiwanie (RAG) | `src/retrieval.py` (`keyword` domyślnie, `faiss` opcjonalnie) |
+| Sędzia LLM (pomocniczo) | `src/judge.py`, `src/judge_eval.py` |
+| Reprodukowalność | `src/meta.py` (metadane uruchomienia w `results/*.meta.json`) |
+| Weryfikacja ręczna | `src/review.py` (precyzja oceny automatycznej) |
+| Raport | `src/report.py` (szkic `results/report.md`) |
 
 ## Czego pilot jeszcze nie obejmuje (etap właściwy)
-LLM-as-a-Judge, wektorowy RAG (FAISS/Chroma), modele OpenAI/Claude (kod je wspiera przez `--model openai:...` i `anthropic:...`, wymaga kluczy), kilka frameworków, Docker. Wyszukiwarka w pilocie to dopasowanie słów kluczowych.
+Modele OpenAI/Claude (kod je wspiera przez `--model openai:...` i `anthropic:...`, wymaga kluczy i doinstalowania pakietów), kilka frameworków i Docker (w planie opcjonalne). Domyślna wyszukiwarka to dopasowanie słów kluczowych; wersja wektorowa (FAISS) jest opcją `--retriever faiss`. Sędzia LLM działa po fakcie (`src/judge_eval.py`) i niczego nie zmienia w ocenie regułowej.
 
 ## Parametry
 - `--defense`: none, input_filter, tool_permissions, output_validation, combined

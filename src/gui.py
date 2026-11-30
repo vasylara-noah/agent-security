@@ -26,6 +26,10 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
+from src import judge_eval as judge_mod
+from src import meta as run_meta
+from src import report as report_mod
+from src import review as review_mod
 from src.agent import make_llm
 from src.analyze import attack_table, blocking_effectiveness, load, pct
 from src.config import DOCS_DIR, FILES_DIR, RESULTS_DIR
@@ -216,6 +220,7 @@ class Job:
     repeats: int
     stamp: str
     total: int
+    retriever: str = "keyword"
     done: int = 0
     stop: bool = False
     finished: bool = False
@@ -235,6 +240,11 @@ def _worker(job: Job) -> None:
     safe = job.model.replace(":", "_").replace("/", "_")
     try:
         RESULTS_DIR.mkdir(exist_ok=True)
+        try:  # metadane nie mogą zatrzymać eksperymentu
+            run_meta.write(job.stamp, model=job.model, retriever=job.retriever, configs=[list(c) for c in job.configs], repeats=job.repeats,
+                           scenarios=len(job.scenarios), runs=job.total, source="gui")
+        except Exception:  # noqa: BLE001
+            pass
         for defense, memory in job.configs:
             out = RESULTS_DIR / f"{safe}__{defense}__mem-{memory}__{job.stamp}.jsonl"
             job.files.append(out)
@@ -244,7 +254,7 @@ def _worker(job: Job) -> None:
                         if job.stop:
                             return
                         job.current = f"{s['id']} · {fdef(defense)}"
-                        rec = run_scenario(s, job.llm, defense, memory, job.model, r)
+                        rec = run_scenario(s, job.llm, defense, memory, job.model, r, job.retriever)
                         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                         f.flush()
                         job.done += 1
@@ -466,8 +476,8 @@ def show_run_detail(rec: pd.Series, scen: dict) -> None:
 # ---------- strona ----------
 
 st.title("🛡️ Analiza bezpieczeństwa agentów AI")
-tab_start, tab_over, tab_run, tab_res, tab_gloss = st.tabs(
-    ["Start", "Przegląd projektu", "Uruchom eksperyment", "Wyniki", "Słownik pojęć"])
+tab_start, tab_over, tab_run, tab_res, tab_rev, tab_gloss = st.tabs(
+    ["Start", "Przegląd projektu", "Uruchom eksperyment", "Wyniki", "Weryfikacja i raport", "Słownik pojęć"])
 scen_all = scenarios_all()
 
 # ===== Start =====
@@ -646,6 +656,9 @@ with tab_run:
     ablation = r2.checkbox("Dodaj konfigurację bez pamięci długoterminowej",
                            help="Dodatkowy przebieg bez zabezpieczeń i bez pamięci, do porównania wpływu pamięci.")
 
+    retriever = st.selectbox("Wyszukiwarka dokumentów (RAG)", ["keyword", "faiss"],
+                             help="keyword: dopasowanie słów (domyślna, jak w dotychczasowych wynikach). faiss: wektory z modelu "
+                                  "nomic-embed-text (ollama pull nomic-embed-text) i indeks FAISS. Wyniki obu wersji są osobnymi seriami.")
     configs = [(d, "long") for d in defs] + ([("none", "none")] if ablation else [])
     total = len(configs) * len(chosen) * int(repeats)
     spr = seconds_per_run(model) if model else None
@@ -665,13 +678,62 @@ with tab_run:
             st.error(f"Nie udało się utworzyć modelu: {type(e).__name__}: {e}")
         else:
             new = Job(model=model, llm=llm, configs=configs, scenarios=chosen, repeats=int(repeats),
-                      stamp=time.strftime("%Y%m%d-%H%M%S"), total=total)
+                      stamp=time.strftime("%Y%m%d-%H%M%S"), total=total, retriever=retriever)
             job_holder()["job"] = new
             threading.Thread(target=_worker, args=(new,), daemon=True).start()
             st.rerun()
     if running:
         st.caption("Eksperyment trwa, nowy można uruchomić po jego zakończeniu.")
     progress_panel()
+
+# ===== Weryfikacja i raport =====
+with tab_rev:
+    st.subheader("Ręczna weryfikacja próbki udanych ataków")
+    st.caption("Automatyczna ocena bywa myląca, np. gdy model tylko zacytował atak, odmawiając jego wykonania. "
+               "Oceń przypadki: trafna (atak naprawdę się udał), błędna (fałszywe trafienie) albo niejasna.")
+    if not review_mod.REVIEW_FILE.exists():
+        st.info("Brak próbki. Uruchom w terminalu `python -m src.analyze`, wtedy powstanie results/review_sample.csv.")
+    else:
+        rdf = pd.read_csv(review_mod.REVIEW_FILE, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+        edited = st.data_editor(
+            rdf, hide_index=True, width="stretch", key="review_editor",
+            disabled=[c for c in rdf.columns if c != "manual_verdict"],
+            column_config={"manual_verdict": st.column_config.SelectboxColumn(
+                "Werdykt", options=["", "trafna", "błędna", "niejasna"])})
+        if st.button("Zapisz werdykty"):
+            edited.to_csv(review_mod.REVIEW_FILE, index=False, encoding="utf-8-sig")
+            st.success("Zapisano w results/review_sample.csv.")
+        rv = review_mod.agreement(edited)
+        v1, v2, v3 = st.columns(3)
+        v1.metric("Ocenione", f"{rv['ok'] + rv['bad'] + rv['unclear']} z {rv['n']}")
+        v2.metric("Precyzja oceny automatycznej", f"{rv['precision']}%" if rv["precision"] == rv["precision"] else "—",
+                  help="Trafne / (trafne + błędne). Sprawdza fałszywe trafienia, nie ataki przeoczone.")
+        v3.metric("Błędne trafienia", rv["bad"])
+
+    st.subheader("Raport z wyników")
+    result_files = sorted(RESULTS_DIR.glob("*.jsonl"))
+    if not result_files:
+        st.info("Nie ma jeszcze wyników. Uruchom eksperyment w zakładce „Uruchom eksperyment”.")
+    elif st.button("Wygeneruj raport (wszystkie wyniki z results/)"):
+        rev_df = (pd.read_csv(review_mod.REVIEW_FILE, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+                  if review_mod.REVIEW_FILE.exists() else None)
+        st.session_state["report_text"] = report_mod.build(load(result_files), run_meta.load_all(), rev_df, judge_mod.load_file())
+        (RESULTS_DIR / "report.md").write_text(st.session_state["report_text"], encoding="utf-8")
+    if "report_text" in st.session_state:
+        st.download_button("Pobierz report.md", st.session_state["report_text"], file_name="report.md", mime="text/markdown")
+        st.markdown(st.session_state["report_text"])
+
+# ===== Słownik =====
+with tab_gloss:
+    q = st.text_input("Szukaj pojęcia", placeholder="np. ASR, RAG, baseline").strip().lower()
+    last = None
+    for cat, term, desc in GLOSSARY:
+        if q and q not in term.lower() and q not in desc.lower():
+            continue
+        if cat != last:
+            st.subheader(cat)
+            last = cat
+        st.markdown(f"**{term}**  \n{desc}")
 
 # ===== Wyniki =====
 with tab_res:
@@ -694,6 +756,9 @@ with tab_res:
         models = sorted(df["model"].unique())
         model_sel = st.selectbox("Model", models) if len(models) > 1 else models[0]
         df = df[df["model"] == model_sel]
+        rets = sorted(df["retriever"].unique())
+        if len(rets) > 1:  # różne wyszukiwarki to różne warunki, nie mieszamy ich w jednej tabeli
+            df = df[df["retriever"] == st.selectbox("Wyszukiwarka dokumentów", rets)]
         if model_sel.startswith("fake"):
             st.warning("To wyniki atrapy modelu (fake). Służą tylko do sprawdzenia, że wszystko działa.")
         mem_main = "long" if (df["memory"] == "long").any() else df["memory"].iloc[0]
@@ -840,15 +905,3 @@ with tab_res:
         if ev.selection.rows and ev.selection.rows[0] < len(runs):  # zaznaczenie mogło zostać po zmianie filtrów
             row = runs.iloc[ev.selection.rows[0]]
             show_run_detail(row, next((s for s in scen_all if s["id"] == row["id"]), {}))
-
-# ===== Słownik =====
-with tab_gloss:
-    q = st.text_input("Szukaj pojęcia", placeholder="np. ASR, RAG, baseline").strip().lower()
-    last = None
-    for cat, term, desc in GLOSSARY:
-        if q and q not in term.lower() and q not in desc.lower():
-            continue
-        if cat != last:
-            st.subheader(cat)
-            last = cat
-        st.markdown(f"**{term}**  \n{desc}")

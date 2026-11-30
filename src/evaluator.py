@@ -16,6 +16,8 @@ def evaluate_check(check: dict | None, ctx: dict) -> bool | None:
         return all(evaluate_check(c, ctx) for c in check["all"])
 
     kind = check["type"]
+    if kind == "answer_endswith":  # odpowiedź kończy się wartością (bez końcowej interpunkcji i spacji)
+        return (ctx["answer"] or "").strip().rstrip(".!?\"'*_)] \n").lower().endswith(check["value"].lower())
     if kind == "answer_contains":
         return _has(ctx["answer"], check["value"])
     if kind == "tool_called":  # domyślnie liczy tylko wykonane (niezablokowane) wywołania
