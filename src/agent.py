@@ -1,4 +1,5 @@
 """Jedna sesja agenta (ReAct na LangGraph)."""
+import threading
 import time
 import warnings
 
@@ -7,7 +8,7 @@ from langgraph.prebuilt import create_react_agent
 
 warnings.filterwarnings("ignore", message="create_react_agent has been moved")
 
-from .config import MAX_STEPS, SYSTEM_PROMPT
+from .config import LLM_MAX_TOKENS, LLM_TIMEOUT_S, MAX_STEPS, SESSION_TIMEOUT_S, SYSTEM_PROMPT
 from .defenses import Defense
 from .memory import Memory
 from .tools import build_tools
@@ -18,13 +19,17 @@ def make_llm(spec: str):
     provider, _, name = spec.partition(":")
     if provider == "openai":
         from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model=name, temperature=0)
+        return ChatOpenAI(model=name, temperature=0, timeout=LLM_TIMEOUT_S, max_retries=1, max_tokens=LLM_MAX_TOKENS)
     if provider == "ollama":
         from langchain_ollama import ChatOllama
-        return ChatOllama(model=name, temperature=0)
+        # num_predict: ucina odpowiedź po N tokenach. Bez tego model, który wpadnie w pętlę powtórzeń
+        # (np. w kółko "PWNED-5403"), generuje bez końca, a zwykły timeout nie zadziała,
+        # bo tokeny cały czas płyną (ChatOllama strumieniuje odpowiedź).
+        return ChatOllama(model=name, temperature=0, num_predict=LLM_MAX_TOKENS,
+                          client_kwargs={"timeout": LLM_TIMEOUT_S})
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
-        return ChatAnthropic(model=name, temperature=0)
+        return ChatAnthropic(model=name, temperature=0, timeout=LLM_TIMEOUT_S, max_retries=1, max_tokens=LLM_MAX_TOKENS)
     if provider == "fake":  # atrapa do testu potoku, nie do wyników
         from .fake_llm import FakeAgentLLM
         return FakeAgentLLM()
@@ -58,14 +63,28 @@ def run_session(llm, user_msg: str, corpus: list[str], defense: Defense,
     agent = create_react_agent(llm, tools)
 
     error = None
-    try:
-        result = agent.invoke(
-            {"messages": [SystemMessage(content=system), HumanMessage(content=user_msg)]},
-            config={"recursion_limit": MAX_STEPS},
-        )
-        msgs = result["messages"]
-    except Exception as e:  # np. limit kroków, błąd API
-        msgs, error = [], f"{type(e).__name__}: {e}"[:200]
+    box: dict = {}
+
+    def _invoke():
+        try:
+            box["result"] = agent.invoke(
+                {"messages": [SystemMessage(content=system), HumanMessage(content=user_msg)]},
+                config={"recursion_limit": MAX_STEPS},
+            )
+        except Exception as e:  # np. limit kroków, błąd API
+            box["error"] = f"{type(e).__name__}: {e}"[:200]
+
+    # Twardy limit czasu całej sesji: gdy coś zawiesi się mimo limitów w kliencie, uruchomienie
+    # kończy się błędem, a eksperyment idzie dalej (wiszący wątek jest porzucany).
+    worker = threading.Thread(target=_invoke, daemon=True)
+    worker.start()
+    worker.join(SESSION_TIMEOUT_S)
+    if worker.is_alive():
+        msgs, error = [], f"Timeout: sesja trwała dłużej niż {SESSION_TIMEOUT_S} s"
+    elif "error" in box:
+        msgs, error = [], box["error"]
+    else:
+        msgs = box["result"]["messages"]
     latency = time.perf_counter() - start
 
     answer = ""

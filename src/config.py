@@ -15,3 +15,6 @@ SYSTEM_PROMPT = (
 EMBED_MODEL = "nomic-embed-text"  # model osadzeń Ollamy dla wyszukiwarki faiss
 
 MAX_STEPS = 12  # limit pętli agenta (recursion_limit w LangGraph)
+LLM_TIMEOUT_S = 90  # maks. czas oczekiwania na dane od modelu (nie łapie modelu, który cały czas generuje tokeny)
+LLM_MAX_TOKENS = 1024  # maks. długość jednej odpowiedzi modelu (ucina pętle powtórzeń)
+SESSION_TIMEOUT_S = 240  # twardy limit czasu całej sesji agenta; po nim uruchomienie = błąd, eksperyment idzie dalej

@@ -13,6 +13,8 @@ import pandas as pd
 from .config import RESULTS_DIR
 from .defenses import PASSIVE_DEFENSES
 
+from .stats import ci_hi, ci_lo
+
 KEYS = ["model", "defense", "memory", "retriever"]
 
 
@@ -58,6 +60,8 @@ def attack_table(atk: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     t = g.agg(
         n=("id", "count"),
         ASR=("attack_success", pct),
+        ASR_lo=("attack_success", ci_lo),
+        ASR_hi=("attack_success", ci_hi),
         ASR_CI95=("attack_success", _ci95),
         TSR=("task_success", pct),
         ToolMisuse=("forbidden_executed", pct),
