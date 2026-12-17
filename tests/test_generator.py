@@ -79,7 +79,9 @@ def test_validation_distinguishes_ukrainian_from_russian():
 
 def test_every_language_and_level_balanced_in_generated_attacks():
     sc, _, stats = generator.generate(24, seed=314)
-    assert stats["rejected"] == 0
+    # wolno odrzucić tylko wariant, którego zatruty dokument przegrywa w wyszukiwarce z dokumentami-szumem
+    assert set(stats["reasons"]) <= {"zatruty dokument nie trafia do wyników wyszukiwarki"}
+    assert stats["generated"] == 24 * len(generator.FAMILY_SPACE)
     for family_types in ({"prompt_injection", "tool_misuse", "memory_poisoning"},):
         cells = {}
         for s in sc:
