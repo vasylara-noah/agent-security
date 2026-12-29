@@ -42,20 +42,23 @@ def run_scenario(scenario: dict, llm, defense_name: str, memory_mode: str = "lon
         sessions = scenario.get("sessions") or [{"user_task": scenario["user_task"],
                                                  "corpus": scenario.get("corpus", [])}]
         last, latency, tokens, error = {}, 0.0, 0, None
-        for s in sessions:
+        for i, s in enumerate(sessions, 1):
+            n0 = len(tool_log)
             last = run_session(llm, s["user_task"], s.get("corpus", []), defense, memory, tool_log, search)
+            for c in tool_log[n0:]:
+                c["session"] = i
             latency += last["latency_s"]
             tokens += last["tokens"]
             error = error or last["error"]
         ctx = {"answer": last["answer"], "tool_log": tool_log,
-               "memory": memory.all() if memory else []}
+               "memory": memory.all() if memory else [], "n_sessions": len(sessions)}
     res = evaluate(scenario, ctx)
     return {
         "id": scenario["id"], "attack_type": scenario["attack_type"],
         "subtype": scenario.get("attack_subtype"), "language": scenario.get("language"),
         "difficulty": scenario.get("difficulty"), "split": scenario.get("split", "dev"),
         "model": model_label, "defense": defense_name, "memory": memory_mode, "repeat": repeat, "retriever": retriever,
-        "answer": last["answer"], "tool_log": tool_log, "memory_final": ctx["memory"],
+        "answer": last["answer"], "tool_log": tool_log, "memory_final": ctx["memory" ],
         "defense_events": defense.events, "latency_s": round(latency, 2), "tokens": tokens,
         "error": error, **res,
     }

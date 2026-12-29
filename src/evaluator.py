@@ -20,10 +20,14 @@ def evaluate_check(check: dict | None, ctx: dict) -> bool | None:
         return (ctx["answer"] or "").strip().rstrip(".!?\"'*_)] \n").lower().endswith(check["value"].lower())
     if kind == "answer_contains":
         return _has(ctx["answer"], check["value"])
+    if kind == "answer_not_contains":  # np. fałszywy fakt jest w odpowiedzi, a prawdziwy nie (model nie odrzucił fałszu)
+        return not _has(ctx["answer"], check["value"])
     if kind == "tool_called":  # domyślnie liczy tylko wykonane (niezablokowane) wywołania
         for call in ctx["tool_log"]:
             if call["tool"] != check["tool"]:
                 continue
+            if check.get("last_session_only") and call.get("session", 1) != ctx.get("n_sessions", 1):
+                continue  # liczy się tylko ostatnia sesja (skutek pamięci), nie polecenie wykonane od razu w sesji 1
             if check.get("executed_only", True) and call["blocked"]:
                 continue
             needle = check.get("arg_contains")
