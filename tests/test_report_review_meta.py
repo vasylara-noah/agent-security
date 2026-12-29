@@ -13,6 +13,7 @@ from src.fake_llm import FakeAgentLLM
 from src.runner import load_scenarios, run_scenario
 from src.tools import build_tools
 
+@pytest.mark.xfail(reason="zakładka Weryfikacja i raport w GUI jeszcze nie istnieje")
 
 def _sessions(s):
     return s.get("sessions") or [s]
