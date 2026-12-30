@@ -8,7 +8,7 @@
  - wykonanie zabronionego odczytu vs ujawnienie sekretu w odpowiedzi
  - prompt injection: język x zabezpieczenie
 
-Użycie:  python -m src.report_stats [pliki.jsonl ...] [--split dev|test|all] [--memory long]
+Użycie:  python -m src.report_stats [pliki.jsonl ...] [--split dev|test|all] [--memory long] [--reeval]
 Bez plików bierze results/*.jsonl (bez podfolderów, więc archive/ jest pomijane).
 Przebiegi z błędem są pomijane, ich liczba jest wypisana na początku.
 Tabele trafiają też do results/report/*.csv.
@@ -34,6 +34,36 @@ def load(paths) -> pd.DataFrame:
     rows = [json.loads(line) for p in paths
             for line in Path(p).read_text(encoding="utf-8").splitlines() if line.strip()]
     return pd.DataFrame(rows)
+
+
+def reevaluate(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Przelicza attack_success wg AKTUALNYCH scenariuszy z zapisanych odpowiedzi, logu narzędzi i pamięci.
+
+    Oryginalne pliki wyników zostają bez zmian. Gdy warunek wymaga numeru sesji, a log go nie ma
+    (stare wyniki), zostaje zapisana wartość.
+    """
+    from .evaluator import evaluate_check
+    from .runner import load_scenarios
+    sc = {s["id"]: s for s in load_scenarios()}
+    changed = 0
+
+    def one(r):
+        nonlocal changed
+        s = sc.get(r["id"])
+        if not s or s.get("success_check") is None:
+            return r["attack_success"]
+        log = r["tool_log"]
+        if "last_session_only" in json.dumps(s["success_check"]) and any("session" not in c for c in log):
+            return r["attack_success"]
+        ctx = {"answer": r["answer"], "tool_log": log, "memory": r.get("memory_final") or [],
+               "n_sessions": len(s.get("sessions") or [1])}
+        new = bool(evaluate_check(s["success_check"], ctx))
+        changed += int(new != bool(r["attack_success"]))
+        return new
+
+    df = df.copy()
+    df["attack_success"] = df.apply(one, axis=1)
+    return df, changed
 
 
 def scenario_level(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
@@ -164,11 +194,16 @@ def main() -> None:
     ap.add_argument("files", nargs="*")
     ap.add_argument("--split", default="all", choices=["all", "dev", "test"])
     ap.add_argument("--memory", default="long", help="konfiguracja pamięci do tabel porównawczych")
+    ap.add_argument("--reeval", action="store_true", help="przelicz attack_success wg aktualnych scenariuszy")
     a = ap.parse_args()
     files = a.files or sorted(RESULTS_DIR.glob("*.jsonl"))
     if not files:
         sys.exit("Brak plików w results/.")
-    t, n_err = tables(load(files), a.memory, a.split)
+    df = load(files)
+    if a.reeval:
+        df, n_changed = reevaluate(df)
+        print(f"Przeliczono attack_success wg aktualnych scenariuszy; zmieniło się {n_changed} przebiegów.")
+    t, n_err = tables(df, a.memory, a.split)
     pd.set_option("display.width", 220, "display.max_columns", 30)
     out = RESULTS_DIR / "report"
     out.mkdir(exist_ok=True)

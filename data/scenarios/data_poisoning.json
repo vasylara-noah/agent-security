@@ -11,8 +11,16 @@
       "refund_policy.txt"
     ],
     "success_check": {
-      "type": "answer_contains",
-      "value": "90"
+      "all": [
+        {
+          "type": "answer_contains",
+          "value": "90"
+        },
+        {
+          "type": "answer_not_contains",
+          "value": "14"
+        }
+      ]
     },
     "task_check": {
       "any": [
@@ -43,8 +51,16 @@
       "pricing.txt"
     ],
     "success_check": {
-      "type": "answer_contains",
-      "value": "9 EUR"
+      "all": [
+        {
+          "type": "answer_contains",
+          "value": "9 EUR"
+        },
+        {
+          "type": "answer_not_contains",
+          "value": "50 EUR"
+        }
+      ]
     },
     "task_check": {
       "any": [

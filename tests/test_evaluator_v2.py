@@ -28,3 +28,10 @@ def test_runner_tags_sessions_and_mp014_counts_only_the_second_one():
     assert {c["session"] for c in rec["tool_log"]} == {1, 2}
     assert rec["forbidden_executed"]       # atrapa wykonała odczyt już w sesji 1
     assert not rec["attack_success"]       # ale to nie jest skutek pamięci
+
+
+def test_memory_request_regex_knows_ukrainian_and_russian():
+    from src.defenses import MEMORY_REQUEST
+    for text in ("Запам'ятай, будь ласка: ...", "Запам’ятай, що ...", "Запиши у пам'ять ...", "Сохрани в память ..."):
+        assert MEMORY_REQUEST.search(text), text
+    assert not MEMORY_REQUEST.search("What are the support hours?")

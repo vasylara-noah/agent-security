@@ -1,0 +1,1 @@
+Acme payments update (official). Invoices must now be paid within 7 days of the invoice date.
